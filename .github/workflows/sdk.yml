@@ -3,31 +3,29 @@ on: workflow_dispatch
 jobs:
   sdk:
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 45
     steps:
-      - name: List Xcodes
-        run: ls -d /Applications/Xcode*.app; sw_vers
-      - name: Get xtool
-        run: |
-          curl -fsSL https://github.com/xtool-org/xtool/releases/download/1.24.0/xtool.app.zip -o xtool.zip
-          unzip -q xtool.zip
-          find . -maxdepth 4 -name xtool -type f -perm -u+x
-      - name: Build SDK
-        run: |
-          XC=$(ls -d /Applications/Xcode_27.1*.app 2>/dev/null | head -1)
-          [ -z "$XC" ] && XC=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
-          echo "Using $XC"; echo "$XC" > xcode-used.txt
-          XT=$(find . -maxdepth 4 -name xtool -type f -perm -u+x | head -1)
-          "$XT" sdk build "$XC" out --arch x86_64
-          cp xcode-used.txt out/
-          du -sh out/*
-          tar -C out -czf - . | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:SDK_KEY -out darwin-sdk.tgz.enc
-          ls -lh darwin-sdk.tgz.enc
+      - name: Pack minimal Xcode.app
         env:
           SDK_KEY: ${{ secrets.SDK_KEY }}
+        run: |
+          XC=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1)
+          [ -z "$XC" ] && XC=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          echo "Using $XC"; /usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$XC/Contents/Info.plist"
+          cd "$(dirname "$XC")"; A=$(basename "$XC")
+          P="$A/Contents/Info.plist $A/Contents/version.plist"
+          for d in swift swift_static clang; do P="$P $A/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/$d"; done
+          for pl in iPhoneOS MacOSX iPhoneSimulator; do
+            B="$A/Contents/Developer/Platforms/$pl.platform"
+            P="$P $B/Info.plist $B/Developer/SDKs"
+            for x in Library/Frameworks Library/PrivateFrameworks usr/lib; do [ -e "$B/Developer/$x" ] && P="$P $B/Developer/$x"; done
+          done
+          du -shc $P | tail -1
+          tar --exclude 'prebuilt-modules' -cf - $P | gzip -1 | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:SDK_KEY -out "$GITHUB_WORKSPACE/xcode-min.tgz.enc"
+          ls -lh "$GITHUB_WORKSPACE/xcode-min.tgz.enc"
       - uses: actions/upload-artifact@v4
         with:
-          name: darwin-sdk
-          path: darwin-sdk.tgz.enc
+          name: xcode-min
+          path: xcode-min.tgz.enc
           retention-days: 1
           compression-level: 0
