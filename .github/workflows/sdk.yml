@@ -1,0 +1,31 @@
+name: build-xtool-sdk
+on: workflow_dispatch
+jobs:
+  sdk:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - name: List Xcodes
+        run: ls -d /Applications/Xcode*.app; sw_vers
+      - name: Get xtool
+        run: |
+          curl -fsSL https://github.com/xtool-org/xtool/releases/download/1.24.0/xtool.app.zip -o xtool.zip
+          unzip -q xtool.zip
+          find . -maxdepth 4 -name xtool -type f -perm -u+x
+      - name: Build SDK
+        run: |
+          XC=$(ls -d /Applications/Xcode_27.1*.app 2>/dev/null | head -1)
+          [ -z "$XC" ] && XC=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          echo "Using $XC"; echo "$XC" > xcode-used.txt
+          XT=$(find . -maxdepth 4 -name xtool -type f -perm -u+x | head -1)
+          "$XT" sdk build "$XC" out --arch x86_64
+          cp xcode-used.txt out/
+          du -sh out/*
+          tar -C out -czf darwin-sdk.tgz .
+          ls -lh darwin-sdk.tgz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: darwin-sdk
+          path: darwin-sdk.tgz
+          retention-days: 3
+          compression-level: 0
